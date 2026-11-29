@@ -1,0 +1,150 @@
+
+name: Destroy AWS Infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      delete_state_bucket:
+        description: "Also delete the Terraform S3 state bucket?"
+        required: true
+        type: boolean
+        default: false
+
+env:
+  AWS_REGION: us-east-1
+  TF_VERSION: "1.12.2"
+  TF_WORKING_DIR: EKS-Terraform
+  BUCKET_NAME: sandeep132854devncloudtechdevops
+
+jobs:
+  destroy:
+    name: Terraform Destroy
+    runs-on: ubuntu-latest
+
+    steps:
+      # -------------------------
+      # Checkout Repository
+      # -------------------------
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # -------------------------
+      # AWS Credentials
+      # -------------------------
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # -------------------------
+      # Verify AWS Account
+      # -------------------------
+      - name: Verify AWS Identity
+        run: aws sts get-caller-identity
+
+      # -------------------------
+      # Setup Terraform
+      # -------------------------
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      # -------------------------
+      # Terraform Init
+      # -------------------------
+      - name: Terraform Init
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform init
+
+      # -------------------------
+      # Terraform Destroy
+      # -------------------------
+      - name: Terraform Destroy
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          terraform destroy -auto-approve
+
+      # -------------------------
+      # Verify Terraform Destroy
+      # -------------------------
+      - name: Verify Terraform Resources
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          terraform state list || true
+
+      # -------------------------
+      # Optional S3 Bucket Cleanup
+      # -------------------------
+      - name: Delete Terraform S3 State Bucket
+        if: ${{ inputs.delete_state_bucket }}
+        run: |
+          set -e
+
+          BUCKET="${{ env.BUCKET_NAME }}"
+
+          if aws s3api head-bucket --bucket "$BUCKET" 2>/dev/null; then
+
+            echo "Deleting all bucket objects and versions..."
+
+            pip install boto3
+
+            python3 - <<'PY'
+          import boto3
+
+          bucket = "sandeep132854devncloudtechdevops"
+          s3 = boto3.client("s3", region_name="us-east-1")
+          paginator = s3.get_paginator("list_object_versions")
+
+          for page in paginator.paginate(Bucket=bucket):
+              objects = []
+
+              for item in page.get("Versions", []):
+                  objects.append({
+                      "Key": item["Key"],
+                      "VersionId": item["VersionId"]
+                  })
+
+              for item in page.get("DeleteMarkers", []):
+                  objects.append({
+                      "Key": item["Key"],
+                      "VersionId": item["VersionId"]
+                  })
+
+              for i in range(0, len(objects), 1000):
+                  batch = objects[i:i + 1000]
+                  if batch:
+                      s3.delete_objects(
+                          Bucket=bucket,
+                          Delete={"Objects": batch, "Quiet": True}
+                      )
+
+          # Delete any remaining objects in an unversioned bucket
+          paginator = s3.get_paginator("list_objects_v2")
+
+          for page in paginator.paginate(Bucket=bucket):
+              objects = [
+                  {"Key": item["Key"]}
+                  for item in page.get("Contents", [])
+              ]
+
+              for i in range(0, len(objects), 1000):
+                  batch = objects[i:i + 1000]
+                  if batch:
+                      s3.delete_objects(
+                          Bucket=bucket,
+                          Delete={"Objects": batch, "Quiet": True}
+                      )
+
+          s3.delete_bucket(Bucket=bucket)
+          print("S3 bucket deleted successfully!")
+          PY
+
+          else
+            echo "S3 bucket does not exist. Skipping."
+          fi
+
+      - name: Cleanup Completed
+        run: echo "AWS infrastructure cleanup workflow completed!"
