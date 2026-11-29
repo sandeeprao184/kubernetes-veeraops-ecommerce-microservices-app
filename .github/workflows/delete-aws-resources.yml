@@ -1,0 +1,64 @@
+
+name: Delete AWS ECR Resources
+
+on:
+  workflow_dispatch:
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+
+      - name: Delete ECR repositories
+        run: |
+          set -e
+
+          REPOSITORIES="
+          shopping-site-main
+          shopping-site-appliances
+          shopping-site-auto
+          shopping-site-beauty
+          shopping-site-books
+          shopping-site-computers
+          shopping-site-earphones
+          shopping-site-electronics
+          shopping-site-fashion
+          shopping-site-food
+          shopping-site-furniture
+          shopping-site-googlegrocery
+          shopping-site-googlemusic
+          shopping-site-googlepay
+          shopping-site-home
+          shopping-site-mobiles
+          shopping-site-sports
+          shopping-site-toys
+          shopping-site-two-wheelers
+          shopping-site-backend
+          "
+
+          for repo in $REPOSITORIES; do
+            echo "Checking repository: $repo"
+
+            if aws ecr describe-repositories \
+              --repository-names "$repo" >/dev/null 2>&1; then
+
+              echo "Deleting $repo and all its images..."
+
+              aws ecr delete-repository \
+                --repository-name "$repo" \
+                --force
+
+              echo "Deleted: $repo"
+            else
+              echo "Repository not found: $repo"
+            fi
+          done
+
+          echo "ECR cleanup completed!"
